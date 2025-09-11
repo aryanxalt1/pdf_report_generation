@@ -7,33 +7,40 @@ from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus.flowables import HRFlowable
-from reportlab.platypus import Indenter
+from reportlab.platypus import Indenter, PageTemplate, BaseDocTemplate, Frame
+from reportlab.lib.units import inch
 import pandas as pd
 import matplotlib.pyplot as plt
 import io
 import os
-from reportlab.lib.units import inch
 
 #local imports
 from utils import generate_fle_name
 
 class FlexiblePDFGenerator:
-    def __init__(self, filename="output.pdf", pagesize=A4):
+    def __init__(self, filename="output.pdf", pagesize=A4, footer_text=None):
         """
         Initialize PDF generator
         
         Args:
             filename: Output PDF filename
             pagesize: Page size (A4, letter, etc.)
+            footer_text: Custom footer text (if None, will show date)
         """
         self.filename = filename
+        self.pagesize = pagesize
+        self.footer_text = footer_text
+        
+        # SOLUTION 1: Increase bottom margin to reserve space for footer
+        footer_height = 0.3 * inch  # Reserve more space for footer
+        
         self.doc = SimpleDocTemplate(filename, 
-                                    pagesize=pagesize,
-                                    leftMargin=0.5*inch,    # Reduced from default ~1.2 inch
-                                    rightMargin=0.5*inch,   # Reduced from default ~1.2 inch
-                                    topMargin=0.5*inch,      # Reduce top margin
-                                    bottomMargin=0.5*inch    # Reduce bottom margin
-                                    )
+                                   pagesize=pagesize,
+                                   leftMargin=0.5*inch,
+                                   rightMargin=0.5*inch,
+                                   topMargin=0.2*inch,
+                                   bottomMargin=footer_height)  # Increased from 0.3 to 0.5
+        
         self.story = []
         self.styles = getSampleStyleSheet()
         self._setup_custom_styles()
@@ -85,7 +92,43 @@ class FlexiblePDFGenerator:
         
         # Keep the old subtitle style for backward compatibility
         self.subtitle_style = self.section_heading_style
-    
+
+    def _add_footer(self, canvas, doc):
+        """
+        Add footer to each page with proper positioning
+        
+        Args:
+            canvas: ReportLab canvas object
+            doc: Document object
+        """
+        canvas.saveState()
+        
+        # Set font for footer
+        canvas.setFont('Times-Roman', 9)
+        
+        # Get page dimensions
+        width, height = self.pagesize
+        
+        canvas.setFillColor(colors.HexColor("#4D525A")) 
+        
+        # SOLUTION 2: Position footer within the reserved bottom margin space
+        # Use the same bottom margin value as defined in __init__
+        footer_y_position = 0.25*inch  # Position footer within the 0.5" bottom margin
+        
+        # Add page number on the right
+        page_num = canvas.getPageNumber()
+        canvas.drawRightString(width - 0.5*inch, footer_y_position, f"Page {page_num}")
+        
+        # Add custom footer text on the left if provided
+        # if self.footer_text:
+        canvas.drawString(0.5*inch, footer_y_position, "www.digiad.ai")
+        
+        canvas.restoreState()
+
+    def set_footer_text(self, text: str):
+        """Set custom footer text"""
+        self.footer_text = text
+   
     def add_title(self, title_text: str):
         """Add main title to PDF"""
         title = Paragraph(title_text, self.title_style)
@@ -110,7 +153,7 @@ class FlexiblePDFGenerator:
 
         button_row = []
         col_widths = []
-        spacing = 0  # fixed space between buttons (you can tweak this)
+        spacing = 8  # fixed space between buttons (you can tweak this)
 
         for idx, platform in enumerate(platforms_list):
             anchor = f"#{platform.lower().replace(' ', '_')}_section"
@@ -373,9 +416,16 @@ class FlexiblePDFGenerator:
     
     def generate_pdf(self):
         """Generate the final PDF file"""
-        self.doc.build(self.story)
-        print(f"PDF generated successfully: {self.filename}")
-        return self.filename
+        try:
+            self.doc.build(self.story, 
+                            onFirstPage=self._add_footer, 
+                            onLaterPages=self._add_footer)
+            # self.doc.build(self.story)
+            print(f"PDF generated successfully: {self.filename}")
+            return self.filename
+        except Exception as e:
+            print(f"Error generating PDF: {e}")
+            raise
 
     def add_gradient_bar(self, height=0.3*inch, start_color='#1E40AF', end_color='#06B6D4'):
         """
@@ -589,13 +639,24 @@ class FlexiblePDFGenerator:
             if description:
                 self.add_table_description(description)
 
-            # Add table
-            self.story.append(table)
+            # Align table to the left with indentation
+            table.hAlign = 'LEFT'   # Left align
+            table.spaceBefore = 0
+            table.spaceAfter = 12
+
+            # Wrap in outer table to add indentation
+            indented_table = Table([[table]])
+            indented_table.setStyle(TableStyle([
+                ('LEFTPADDING', (0, 0), (-1, -1), 30),  # Adjust 30 for indentation
+                ('VALIGN', (0, 0), (-1, -1), 'TOP')
+            ]))
+
+            self.story.append(indented_table)
             self.story.append(Spacer(1, 12))
 
         except Exception as e:
             print(f"Error in add_dataframe: {str(e)}")
-            self.add_table_description(f"Error displaying DataFrame: {str(e)}")
+            # self.add_table_description(f"Error displaying DataFrame: {str(e)}")
 
     def _create_compact_table(self, display_df):
         """
@@ -813,7 +874,7 @@ class FlexiblePDFGenerator:
             
             graph_data = [
                 [chart1, chart2],
-                [Spacer(1, 10), Spacer(1, 10)],  # Small spacer between title and graph
+                [Spacer(1, 5), Spacer(1, 5)],  # Small spacer between title and graph
                 [Paragraph(title1, title_style), Paragraph(title2, title_style)]
             ]
         else:
@@ -866,7 +927,24 @@ class FlexiblePDFGenerator:
             leftIndent=0,
             rightIndent=0
         )
-        
+        # Style for campaign details box
+        detail_box_style = ParagraphStyle(
+            'DetailBox',
+            parent=self.styles['Normal'],
+            fontSize=11,
+            fontName='Times-Roman',
+            textColor=colors.black,
+            spaceAfter=6,
+            alignment=0,  # Left alignment
+            leading=14,
+            leftIndent=20,
+            rightIndent=20,
+            borderWidth=1,
+            borderColor=colors.HexColor('#E5E7EB'),
+            borderPadding=12,
+            backColor=colors.HexColor('#F9FAFB')
+        )
+            
         # Style for section headers
         section_header_style = ParagraphStyle(
             'PlatformHeading',
@@ -973,18 +1051,55 @@ class FlexiblePDFGenerator:
         self.story.append(Paragraph(first_para, body_style))
         
         self.story.append(Spacer(1, 2))
-
+            # Format dates nicely
+         # Format dates nicely
+        start_date = campaign_info.get('start_date', 'N/A')
+        end_date = campaign_info.get('end_date', 'N/A')
+        
+        # Try to format dates if they're in YYYY-MM-DD format
+        formatted_start_date = start_date
+        formatted_end_date = end_date
+        try:
+            from datetime import datetime
+            if start_date != 'N/A':
+                start_date_obj = datetime.strptime(start_date, '%Y-%m-%d')
+                formatted_start_date = start_date_obj.strftime('%B %d, %Y')
+            if end_date != 'N/A':
+                end_date_obj = datetime.strptime(end_date, '%Y-%m-%d')
+                formatted_end_date = end_date_obj.strftime('%B %d, %Y')
+        except:
+            pass  # Keep original format if parsing fails
+        
+        # Calculate campaign duration
+        duration_text = ""
+        try:
+            if campaign_info.get('start_date') and campaign_info.get('end_date'):
+                start_obj = datetime.strptime(campaign_info['start_date'], '%Y-%m-%d')
+                end_obj = datetime.strptime(campaign_info['end_date'], '%Y-%m-%d')
+                duration_days = (end_obj - start_obj).days + 1
+                duration_text = f" ({duration_days} days)"
+        except:
+            pass
+        
+        # Create campaign details content
+        brand_name = campaign_info.get('brand_name', 'N/A')
+        objective = campaign_info.get('objective', 'N/A')
+        campaign_details_para = f"The campaign was designed specifically for <b>{brand_name}</b> with the primary objective of driving <b>{objective}</b>. Running from <b>{formatted_start_date}</b> to <b>{formatted_end_date}</b>{duration_text}, this strategic initiative was crafted to maximize engagement and deliver measurable results across all selected advertising platforms."
+        self.story.append(Paragraph(campaign_details_para, body_style))
         # Third paragraph
         second_para = "Within this report, you will find key performance metrics such as impressions, clicks, reach, and spend, presented in a clear and structured format. These insights are designed to highlight what worked well, identify opportunities for improvement, and guide your future campaign strategies."
         self.story.append(Paragraph(second_para, body_style))
 
+        third_para = """Our analysis includes detailed breakdowns by platform, audience segments, and campaign phases, 
+        along with actionable recommendations to optimize your advertising investment and maximize return on ad spend (ROAS) 
+        for future campaigns."""
+        
+        # self.story.append(Paragraph(third_para, body_style))
+
         # self.story.append(Spacer(1, 5))
         # Add campaign-level insights and actions if available
 
-        # Add navigation section for platforms
-        if platforms_list:
-            self.add_horizontal_line()
-            self.add_navigation_section(platforms_list)
+
 
         if campaign_data:
             # Add HTML Insights and Actions
@@ -1010,7 +1125,7 @@ class FlexiblePDFGenerator:
                     for action in html_data['actions']:
                         action_text = f"• {action}"
                         self.story.append(Paragraph(action_text, insight_style))
-            self.add_horizontal_line()
+            # self.add_horizontal_line()
             # self.story.append(Spacer(1, 10))
 
             # Add Campaign Level Summary
@@ -1018,22 +1133,22 @@ class FlexiblePDFGenerator:
                 campaign_level_data = campaign_data['campaign_level']
                 
                 # Add section header
-                self.story.append(Paragraph("✧ Campaign Overview", self.section_heading_style))
+                # self.story.append(Paragraph("✧ Campaign Overview", self.section_heading_style))
                 
-                # Add insights if available
-                if 'insights' in campaign_level_data and campaign_level_data['insights']:
-                    self.story.append(Paragraph("➣ <b>Key Insights:</b>", insight_style))
-                    for insight in campaign_level_data['insights']:
-                        insight_text = f"• {insight}"
-                        self.story.append(Paragraph(insight_text, insight_style))
+                # # Add insights if available
+                # if 'insights' in campaign_level_data and campaign_level_data['insights']:
+                #     self.story.append(Paragraph("➣ <b>Key Insights:</b>", insight_style))
+                #     for insight in campaign_level_data['insights']:
+                #         insight_text = f"• {insight}"
+                #         self.story.append(Paragraph(insight_text, insight_style))
                 
-                # Add actions if available
-                if 'actions' in campaign_level_data and campaign_level_data['actions']:
-                    self.story.append(Spacer(1, 10))
-                    self.story.append(Paragraph("➣ <b>Recommended Actions:</b>", insight_style))
-                    for action in campaign_level_data['actions']:
-                        action_text = f"• {action}"
-                        self.story.append(Paragraph(action_text, insight_style))
+                # # Add actions if available
+                # if 'actions' in campaign_level_data and campaign_level_data['actions']:
+                #     self.story.append(Spacer(1, 10))
+                #     self.story.append(Paragraph("➣ <b>Recommended Actions:</b>", insight_style))
+                #     for action in campaign_level_data['actions']:
+                #         action_text = f"• {action}"
+                #         self.story.append(Paragraph(action_text, insight_style))
 
 
             # Remove the insights and actions data from campaign_data after rendering
@@ -1041,26 +1156,29 @@ class FlexiblePDFGenerator:
                 del campaign_data['html_insights_and_actions']
             if 'campaign_level' in campaign_data:
                 del campaign_data['campaign_level']
-
+                    # Add navigation section for platforms
+        if platforms_list:
+            self.add_horizontal_line()
+            self.add_navigation_section(platforms_list)
         
 
         # Add some space before the footer
         # self.story.append(Spacer(1, 20))
 
         # Add generated date footer
-        generated_style = ParagraphStyle(
-            'Generated',
-            parent=self.styles['Normal'],
-            fontSize=10,
-            fontName='Helvetica-Oblique',
-            textColor=colors.grey,
-            alignment=1  # Center alignment
-        )
+        # generated_style = ParagraphStyle(
+            # 'Generated',
+            # parent=self.styles['Normal'],
+            # fontSize=10,
+            # fontName='Helvetica-Oblique',
+            # textColor=colors.grey,
+            # alignment=1  # Center alignment
+        # )
         
-        generated_date = datetime.datetime.now().strftime("%B %d, %Y")
+        # generated_date = datetime.datetime.now().strftime("%B %d, %Y")
         
-        self.story.append(Spacer(1, 15))
-        self.story.append(Paragraph(f"DigiAd | www.digiad.ai | Report Generated on {generated_date}", generated_style))
+        # self.story.append(Spacer(1, -5))
+        # self.story.append(Paragraph(f"DigiAd | www.digiad.ai | Report Generated on {generated_date}", generated_style))
 
         # Add page break to separate first page from content
         self.add_page_break()
@@ -1217,4 +1335,3 @@ def generate_report_pdf(
     # print("=================Generating final PDF...")
     pdf_gen.generate_pdf()
     return pdf_gen.filename
-
