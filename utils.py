@@ -1,11 +1,74 @@
+import functools
 import re
+import logging
 import numpy as np
-from typing import Dict, List, Any, Tuple
+from typing import Callable, Dict, List, Any, Optional, Tuple, Union
 import pandas as pd
 import matplotlib.pyplot as plt
 import json
 from datetime import datetime, timezone
 from config import *
+import os
+
+###########################################################
+################     Exception handler   ##################
+###########################################################
+# Ensure the logs directory exists
+os.makedirs("logs", exist_ok=True)
+
+# Create a timestamped log filename
+log_filename = datetime.now().strftime("logs/app_%Y-%m-%d_%H-%M-%S.log")
+
+# Create FileHandler with write mode
+file_handler = logging.FileHandler(log_filename, mode='w')
+
+# Set formatter
+formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+file_handler.setFormatter(formatter)
+
+# Get the root logger
+logger = logging.getLogger()
+logger.setLevel(logging.ERROR)
+logger.addHandler(file_handler)
+
+def handle_exception(
+    return_on_error: Any = None,
+    exceptions: Union[Exception, Tuple[Exception, ...]] = Exception,
+    log_level: str = "error",
+    custom_message: Optional[str] = None,
+    reraise: bool = False,
+    callback: Optional[Callable] = None,
+    silence_errors: bool = False
+):
+    def decorator(func: Callable) -> Callable:
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            try:
+                return func(*args, **kwargs)
+            except exceptions as e:
+                func_name = func.__name__
+                message_prefix = custom_message or f"Function '{func_name}'"
+                error_msg = f"{message_prefix} failed: {str(e)}"
+
+                if not silence_errors:
+                    log_func = getattr(logger, log_level.lower(), logger.error)
+                    log_func(error_msg)
+
+                    if log_level.lower() in ["error", "critical"]:
+                        logger.exception(f"Full traceback for {func_name}:")
+
+                if callback:
+                    try:
+                        callback(e, func, args, kwargs)
+                    except Exception as callback_error:
+                        logger.error(f"Callback function failed: {callback_error}")
+
+                if reraise:
+                    raise
+
+                return return_on_error
+        return wrapper
+    return decorator
 
 ###########################################################
 ################       General utils    ###################
@@ -33,6 +96,36 @@ def add_insights_and_actions(platform_data,json_data):
         
     #return platform data with insights and actions added
     return platform_data
+
+def gather_platform_wise_data(data: Dict[str, Any]) -> Dict[str, Dict[str, list]]:
+    platforms = ["facebook","instagram","google","youtube", "snapchat", "tiktok", "twitter","html_insights_and_actions"]
+    required_data = {}
+
+    for platform in platforms:
+        insights, actions = [], []
+        platform_data = data.get(platform, {})
+
+        for category, items in platform_data.items():
+            if isinstance(items, list):  # could be list of dicts OR list of strings
+                for item in items:
+                    if isinstance(item, dict):  # dict with keys
+                        insights.append(item.get("insight"))
+                        actions.append(item.get("action"))
+                    elif isinstance(item, str):  # plain string (HTML case)
+                        if "insight" in category:
+                            insights.append(item)
+                        elif "action" in category:
+                            actions.append(item)
+            elif isinstance(items, dict):  # single dict
+                insights.append(items.get("insight"))
+                actions.append(items.get("action"))
+
+        required_data[platform] = {
+            "insights": [i for i in insights if i],
+            "actions": [a for a in actions if a]
+        }
+
+    return required_data
 
 def trim_display_name(name: str) -> str:
     """Trim display_name values depending on category (Mobile App, Website, YouTube Video)."""
@@ -64,6 +157,31 @@ def trim_display_name(name: str) -> str:
         return title
 
     return name
+
+def merge_performance_and_insights_data(performance_data: dict, insights_data: dict) -> dict:
+    """
+    Merge insights and actions into the performance data for each platform,
+    and also keep campaign-level insights/actions.
+    """
+    merged_data = performance_data.copy()
+
+    for platform, data in insights_data.items():
+        if platform == "html_insights_and_actions":
+            # Add campaign-level insights and actions separately
+            merged_data["html_insights_and_actions"] = {
+                "insights": data.get("insights", []),
+                "actions": data.get("actions", []),
+            }
+        elif platform in merged_data:
+            # Add insights/actions inside each platform
+            merged_data[platform]["insights"] = data.get("insights", [])
+            merged_data[platform]["actions"] = data.get("actions", [])
+        else:
+            # If platform is only in insights_data (like instagram, youtube)
+            merged_data[platform] = {
+                "insights": data.get("insights", []),
+                "actions": data.get("actions", []),
+            }
 ###########################################################
 #################     Dataframe utils   ###################
 ###########################################################
@@ -130,7 +248,7 @@ def process_tiktok_json(tiktok_data: Dict[str, Any], sort_col: str = "ctr", limi
             continue
         df = pd.DataFrame(data)
         # Convert numeric columns
-        for col in numeric_cols:
+        for col in tiktok_required_columns:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors='coerce')
         # Filter required columns
@@ -210,30 +328,47 @@ def process_google_json(google_data: Dict[str, Any], sort_col: str = "ctr", limi
     
     return dataframes    
 
-def process_platform_json_data(json_data: Dict[str, Any]) -> Dict[str, Dict[str, pd.DataFrame]]:
+@handle_exception()
+def process_platform_json_data(json_data: Dict[str, Any], metric='ctr') -> Dict[str, Dict[str, pd.DataFrame]]:
     """Process JSON data for multiple platforms"""
     platform_dataframes = {}
     
     if 'facebook' in json_data:
-        platform_dataframes['facebook'] = process_meta_json(json_data['facebook'])
+        dataframes = process_meta_json(json_data['facebook'],sort_col=metric)
+        if dataframes:
+            platform_dataframes['facebook'] = dataframes
 
     if 'tiktok' in json_data:
-        platform_dataframes['tiktok'] = process_tiktok_json(json_data['tiktok'])
+        dataframes = process_tiktok_json(json_data['tiktok'],sort_col=metric)
+        if dataframes:
+            # print(f"TikTok dataframes : {dataframes}")
+            platform_dataframes['tiktok'] = dataframes
     
     if 'snapchat' in json_data:
-        platform_dataframes['snapchat'] = process_snapchat_json(json_data['snapchat'])
+        dataframes=process_snapchat_json(json_data['snapchat'],sort_col=metric)
+        if dataframes:
+            platform_dataframes['snapchat'] = dataframes
 
     if "twitter" in json_data:
-        platform_dataframes["twitter"] = process_twitter_json(json_data['twitter'])
+        dataframes = process_twitter_json(json_data['twitter'],sort_col=metric)
+        if dataframes:
+            # print(f"Twitter dataframes : {dataframes}")
+            platform_dataframes["twitter"] =dataframes
     
     if "instagram" in json_data:
-        platform_dataframes["instagram"] = process_meta_json(json_data["instagram"])
+        dataframes = process_meta_json(json_data["instagram"],sort_col=metric)
+        if dataframes:
+            platform_dataframes["instagram"] = dataframes
     
     if "google" in json_data:
-        platform_dataframes["google"] = process_google_json(json_data["google"])
+        dataframes = process_google_json(json_data["google"],sort_col=metric)
+        if dataframes:
+            platform_dataframes["google"] = dataframes
 
     if "youtube" in json_data:
-        platform_dataframes["youtube"] = process_google_json(json_data["youtube"])
+        dataframes = process_google_json(json_data["youtube"],sort_col=metric)
+        if dataframes:
+            platform_dataframes["youtube"] = dataframes
     
     
     # Add processing for other platforms (Snapchat, TikTok, etc.) as needed
@@ -242,7 +377,7 @@ def process_platform_json_data(json_data: Dict[str, Any]) -> Dict[str, Dict[str,
     return platform_dataframes
 
 ###########################################################
-#################   Graph plotting utils ##################
+#################   Graph plotting utils  #################
 ###########################################################
 def detect_chart_columns(df: pd.DataFrame,metric = 'ctr') -> Dict[str, str]:
     """Automatically detect appropriate columns for chart creation"""
@@ -476,7 +611,8 @@ def should_create_chart(df, x_column):
         and df[x_column].nunique() > 1
     )
 
-def prepare_data_with_plots(platform_dataframes: Dict[str, Dict[str, pd.DataFrame]],metric='ctr') -> Dict[str, Any]:
+@handle_exception()
+def prepare_data_with_plots(platform_dataframes: Dict[str, Dict[str, pd.DataFrame]],metric) -> Dict[str, Any]:
     """Create charts dynamically from processed JSON data"""
     
     platform_data = {}
@@ -493,6 +629,7 @@ def prepare_data_with_plots(platform_dataframes: Dict[str, Dict[str, pd.DataFram
     })
     
     for platform_name, dataframes in platform_dataframes.items():
+        
         platform_info = {
             'dataframes': [],
             'df_titles': [],
@@ -578,7 +715,8 @@ def prepare_data_with_plots(platform_dataframes: Dict[str, Dict[str, pd.DataFram
             platform_info['figure_titles'].append(fig_title)
         
         # Add the platform data in the main data
-        platform_data[platform_name.title()] = platform_info
+        if platform_info['dataframes']:
+            platform_data[platform_name.title()] = platform_info
     
     return platform_data
 

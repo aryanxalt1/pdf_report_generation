@@ -7,7 +7,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus.flowables import HRFlowable
-from reportlab.platypus import Indenter, PageTemplate, BaseDocTemplate, Frame
+from reportlab.platypus import Indenter
 from reportlab.lib.units import inch
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -329,6 +329,13 @@ class FlexiblePDFGenerator:
                 if has_separator else
                 "This table presents performance metrics segmented by different audience interest categories."
             )
+        # Location-based
+        elif any(word in col for col in columns_lower for word in ['location', 'country', 'region', 'city']):
+            return (
+                "This table shows the top-five and bottom-five geographic regions based on advertising performance."
+                if has_separator else
+                "This table provides campaign performance metrics across locations."
+            )
         
         # Operating systems
         elif any(word in col for col in columns_lower for word in ['operating_system', 'os']):
@@ -338,13 +345,6 @@ class FlexiblePDFGenerator:
                 "This table shows campaign performance segmented by different operating systems."
             )
         
-        # Location-based
-        elif any(word in col for col in columns_lower for word in ['location', 'country', 'region', 'city']):
-            return (
-                "This table shows the top-five and bottom-five geographic regions based on advertising performance."
-                if has_separator else
-                "This table provides campaign performance metrics across locations."
-            )
         
         # General fallback
         else:
@@ -384,7 +384,8 @@ class FlexiblePDFGenerator:
         self.story.append(Spacer(1, 10))
         
         # Close the figure to free memory
-        plt.close(fig)
+        plt.close('all')
+        plt.clf()
 
     def add_horizontal_line(self, width="100%", thickness=0.5, color=colors.HexColor("#3A3D41"), 
                         spaceBefore=8, spaceAfter=10):
@@ -898,6 +899,7 @@ class FlexiblePDFGenerator:
         # Close figures to free memory
         plt.close(fig1)
         plt.close(fig2)
+        plt.clf()
 
     def add_campaign_first_page(self, campaign_info: Dict[str, Any], campaign_data: Dict[str, Any] = None,platforms_list=None, report_title: str = "Campaign Performance Report"):
         """

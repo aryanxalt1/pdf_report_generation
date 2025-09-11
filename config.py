@@ -4,7 +4,7 @@ meta_categorical_cols = ['age','hour','device','device_platform','age_and_gender
 snapchat_required_columns = ["impressions", "clicks", "ctr", "cost", "reach", "cpc","swipes","conversions"]
 snapchat_categorical_cols = ["age_bucket","gender","country","interest_category_name","operating_system"]
 
-tiktok_required_columns = ['impressions','clicks','ctr','spend','reach','cpc','conversion','"cost_per_result"']
+tiktok_required_columns = ['impressions','clicks','ctr','spend','reach','cpc','conversion']
 tiktok_categorical_cols=["age", "country_code", "gender", "interest", "language", "platform"]
 
 twitter_required_columns = ["impressions", "clicks", "ctr", "cost", "cpc", "conversions"]

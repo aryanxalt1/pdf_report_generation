@@ -1,0 +1,24 @@
+# Ignore zip files
+*.zip
+
+# Ignore PDF reports
+*.pdf
+
+#Ignore log files
+*.log
+
+#Ignore log directory
+logs/
+
+#Ignore json files
+*.json
+
+# Ignore __pycache__ directories
+__pycache__/
+
+# Ignore VSCode settings (optional)
+.vscode/
+
+pdf_generator2.py
+
+platform_data copy.json
